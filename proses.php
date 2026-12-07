@@ -1,131 +1,220 @@
 <?php
 session_start();
+require_once "database.php";
 
-// Pastikan borang dihantar menggunakan POST
-if ($_SERVER["REQUEST_METHOD"] != "POST") {
-    exit("Invalid request method. Please submit the form.");
-}
+function kembali($source, $mesej = "") {
+    $url = "index.php?source=" . urlencode($source);
 
-// Ambil data daripada borang
-$nama = trim($_POST['nama'] ?? '');
-$email = trim($_POST['email'] ?? '');
-$telefon = trim($_POST['telefon'] ?? '');
-$menu = $_POST['menu'] ?? 'session';
-
-// Semak pilihan menu
-if (!in_array($menu, ['session', 'cookies', 'mysql'])) {
-    exit("Invalid menu.");
-}
-
-// Simpan input pengguna
-$old = [
-    'nama' => $nama,
-    'email' => $email,
-    'telefon' => $telefon
-];
-
-// Validation
-$errors = [];
-
-if ($nama == '') {
-    $errors['nama'] = "Nama wajib diisi.";
-}
-
-if ($email == '') {
-    $errors['email'] = "Email wajib diisi.";
-} elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-    $errors['email'] = "Format email tidak sah.";
-}
-
-if ($telefon == '') {
-    $errors['telefon'] = "No. telefon wajib diisi.";
-}
-
-// Jika terdapat error
-if (!empty($errors)) {
-
-    $_SESSION['errors'] = $errors;
-    $_SESSION['old'] = $old;
-
-    header("Location: index.php?menu=" . urlencode($menu));
-    exit();
-}
-
-
-// =================================
-// SESSION
-// =================================
-
-if ($menu == 'session') {
-
-    $_SESSION['permohonan'] = $old;
-
-    $_SESSION['message'] =
-        "Permohonan berjaya disimpan menggunakan Session!";
-
-}
-
-
-// =================================
-// COOKIES
-// =================================
-
-elseif ($menu == 'cookies') {
-
-    setcookie('nama', $nama, time() + 3600, '/');
-    setcookie('email', $email, time() + 3600, '/');
-    setcookie('telefon', $telefon, time() + 3600, '/');
-
-    $_SESSION['message'] =
-        "Permohonan berjaya disimpan menggunakan Cookies!";
-
-}
-
-
-// =================================
-// MYSQL
-// =================================
-
-elseif ($menu == 'mysql') {
-
-    $conn = new mysqli(
-        "localhost",
-        "root",
-        "",
-        "borang_permohonan"
-    );
-
-    if ($conn->connect_error) {
-        die("Connection failed: " . $conn->connect_error);
+    if ($mesej !== "") {
+        $url .= "&status=" . urlencode($mesej);
     }
 
-    $conn->set_charset("utf8mb4");
-
-    $sql = "INSERT INTO permohonan (nama, email, telefon)
-            VALUES (?, ?, ?)";
-
-    $stmt = $conn->prepare($sql);
-
-    $stmt->bind_param("sss", $nama, $email, $telefon);
-
-    if ($stmt->execute()) {
-
-        $_SESSION['message'] =
-            "Permohonan berjaya disimpan dalam MySQL!";
-
-    } else {
-
-        die("Data gagal disimpan: " . $stmt->error);
-
-    }
-
-    $stmt->close();
-    $conn->close();
+    header("Location: " . $url);
+    exit;
 }
 
+$source = $_POST['source'] ?? 'session';
+$action = $_POST['action'] ?? '';
 
-// Kembali ke index.php
-header("Location: index.php?menu=" . urlencode($menu));
-exit();
+if (!in_array($source, ['session', 'cookies', 'mysql'], true)) {
+    $source = 'session';
+}
 
-?>
+// PADAM DATA
+if ($action === 'delete') {
+
+    if ($source === 'session') {
+        unset($_SESSION['permohonan']);
+        kembali($source, 'Data Session berjaya dipadam.');
+    }
+
+    if ($source === 'cookies') {
+        setcookie('permohonan', '', time() - 3600, '/');
+        unset($_COOKIE['permohonan']);
+        kembali($source, 'Data Cookies berjaya dipadam.');
+    }
+
+    if ($source === 'mysql') {
+        $id = (int)($_POST['id'] ?? 0);
+
+        if ($id > 0) {
+            $stmt = $conn->prepare(
+                "DELETE FROM permohonan WHERE id = ?"
+            );
+
+            $stmt->bind_param("i", $id);
+            $stmt->execute();
+            $stmt->close();
+        }
+
+        kembali($source, 'Data MySQL berjaya dipadam.');
+    }
+}
+
+// TAMBAH DAN KEMASKINI
+if ($action === 'add' || $action === 'update') {
+
+    $data = [
+        'nama' => trim($_POST['nama'] ?? ''),
+        'no_kp' => trim($_POST['no_kp'] ?? ''),
+        'no_pendaftaran' => trim($_POST['no_pendaftaran'] ?? ''),
+        'program' => trim($_POST['program'] ?? ''),
+        'email' => trim($_POST['email'] ?? ''),
+        'telefon' => trim($_POST['telefon'] ?? ''),
+        'nama_syarikat' => trim($_POST['nama_syarikat'] ?? ''),
+        'alamat_syarikat' => trim($_POST['alamat_syarikat'] ?? ''),
+        'tarikh_mula' => trim($_POST['tarikh_mula'] ?? ''),
+        'tarikh_tamat' => trim($_POST['tarikh_tamat'] ?? '')
+    ];
+
+    // VALIDATION
+    $errors = [];
+
+    $required = [
+        'nama' => 'Nama penuh',
+        'no_kp' => 'No. kad pengenalan',
+        'no_pendaftaran' => 'No. pendaftaran pelajar',
+        'program' => 'Program pengajian',
+        'email' => 'Email',
+        'telefon' => 'No. telefon',
+        'nama_syarikat' => 'Nama syarikat',
+        'tarikh_mula' => 'Tarikh mula latihan',
+        'tarikh_tamat' => 'Tarikh tamat latihan'
+    ];
+
+    foreach ($required as $field => $label) {
+        if ($data[$field] === '') {
+            $errors[] = "$label wajib diisi.";
+        }
+    }
+
+    if (
+        $data['email'] !== '' &&
+        !filter_var($data['email'], FILTER_VALIDATE_EMAIL)
+    ) {
+        $errors[] = "Format email tidak sah.";
+    }
+
+    if (
+        $data['tarikh_mula'] !== '' &&
+        $data['tarikh_tamat'] !== '' &&
+        $data['tarikh_mula'] > $data['tarikh_tamat']
+    ) {
+        $errors[] = "Tarikh tamat mesti selepas tarikh mula.";
+    }
+
+    // SIMPAN INPUT JIKA SALAH
+    if (!empty($errors)) {
+        $_SESSION['errors'] = $errors;
+        $_SESSION['old'] = $data;
+
+        if ($source === 'mysql' && isset($_POST['id'])) {
+            $_SESSION['old_id'] = (int)$_POST['id'];
+        }
+
+        kembali($source);
+    }
+
+    // SESSION
+    if ($source === 'session') {
+        $_SESSION['permohonan'] = $data;
+        kembali($source, 'Data berjaya disimpan dalam Session.');
+    }
+
+    // COOKIES
+    if ($source === 'cookies') {
+        setcookie(
+            'permohonan',
+            json_encode($data),
+            time() + (86400 * 30),
+            '/'
+        );
+
+        kembali($source, 'Data berjaya disimpan dalam Cookies.');
+    }
+
+    // MYSQL
+    if ($source === 'mysql') {
+
+        $id = (int)($_POST['id'] ?? 0);
+
+        if ($action === 'update' && $id > 0) {
+
+            $stmt = $conn->prepare(
+                "UPDATE permohonan SET
+                nama=?,
+                no_kp=?,
+                no_pendaftaran=?,
+                program=?,
+                email=?,
+                telefon=?,
+                nama_syarikat=?,
+                alamat_syarikat=?,
+                tarikh_mula=?,
+                tarikh_tamat=?
+                WHERE id=?"
+            );
+
+            $stmt->bind_param(
+                "ssssssssssi",
+                $data['nama'],
+                $data['no_kp'],
+                $data['no_pendaftaran'],
+                $data['program'],
+                $data['email'],
+                $data['telefon'],
+                $data['nama_syarikat'],
+                $data['alamat_syarikat'],
+                $data['tarikh_mula'],
+                $data['tarikh_tamat'],
+                $id
+            );
+
+            $stmt->execute();
+            $stmt->close();
+
+            kembali($source, 'Data MySQL berjaya dikemaskini.');
+
+        } else {
+
+            $stmt = $conn->prepare(
+                "INSERT INTO permohonan
+                (
+                    nama,
+                    no_kp,
+                    no_pendaftaran,
+                    program,
+                    email,
+                    telefon,
+                    nama_syarikat,
+                    alamat_syarikat,
+                    tarikh_mula,
+                    tarikh_tamat
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            );
+
+            $stmt->bind_param(
+                "ssssssssss",
+                $data['nama'],
+                $data['no_kp'],
+                $data['no_pendaftaran'],
+                $data['program'],
+                $data['email'],
+                $data['telefon'],
+                $data['nama_syarikat'],
+                $data['alamat_syarikat'],
+                $data['tarikh_mula'],
+                $data['tarikh_tamat']
+            );
+
+            $stmt->execute();
+            $stmt->close();
+
+            kembali($source, 'Data berjaya disimpan dalam MySQL.');
+        }
+    }
+}
+
+kembali($source, 'Permintaan tidak sah.');
+?> 
